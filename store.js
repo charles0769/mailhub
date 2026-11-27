@@ -12,6 +12,12 @@ try {
   if (fs.existsSync(DB_FILE)) data = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
 } catch (e) { /* 损坏则重建 */ }
 
+// 旧数据迁移: folder 早期存 IMAP 原始名（INBOX），统一为小写 key
+data.mails.forEach(function(m) {
+  if (m.folder === 'INBOX') m.folder = 'inbox';
+  else if (m.folder === 'SENT') m.folder = 'sent';
+});
+
 let saveTimer = null;
 function save() {
   clearTimeout(saveTimer);
@@ -40,6 +46,7 @@ const db = {
       data.mails = data.mails.filter(m => m.account_id !== id);
       save();
     },
+    setFolders: (id, folders) => { const a = db.accounts.get(id); if (a) { a.folders = folders; save(); } },
   },
   mails: {
     find: (id) => data.mails.find(m => m.id === Number(id)),
@@ -64,6 +71,11 @@ const db = {
     markUnread: (id) => { const m = db.mails.find(id); if (m) { m.seen = 0; save(); } },
     del: (id) => { data.mails = data.mails.filter(m => m.id !== Number(id)); save(); },
     unseenCount: (accId) => data.mails.filter(m => m.account_id === Number(accId) && !m.seen).length,
+    unseenByFolder: (accId) => {
+      const r = {};
+      data.mails.forEach(m => { if (m.account_id === Number(accId) && !m.seen) r[m.folder] = (r[m.folder] || 0) + 1; });
+      return r;
+    },
   },
   outbox: {
     list: (accId) => data.outbox.filter(o => o.account_id === Number(accId)).sort((a, b) => b.sent_at - a.sent_at).slice(0, 100),
