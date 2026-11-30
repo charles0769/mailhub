@@ -1,6 +1,6 @@
 {
   "name": "mailhub",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "多厂商邮件聚合客户端（IMAP 收 / SMTP 发）— 自部署，支持 163/QQ/Gmail/Outlook 等 11 家邮箱",
   "main": "electron/main.js",
   "scripts": {
@@ -15,6 +15,7 @@
   "author": "charles0769",
   "license": "MIT",
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "express": "^5.3.0",
     "imapflow": "^2.12.1",
     "mailparser": "^3.14.5",
@@ -73,11 +74,21 @@
     },
     "mac": {
       "target": [
-        "dmg"
+        "dmg",
+        "zip"
       ],
       "icon": "build-resources/icon.png",
       "category": "public.app-category.productivity",
       "identity": null
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "charles0769",
+      "repo": "mailhub"
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/charles0769/mailhub.git"
   }
 }

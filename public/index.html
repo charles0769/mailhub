@@ -92,6 +92,8 @@
   #addBox h3 { margin-bottom:14px; color:var(--gold); }
   #addBox input, #addBox select { width:100%; background:var(--panel2); border:1px solid var(--border); color:var(--text); padding:9px 12px; border-radius:6px; margin-bottom:10px; outline:none; font:inherit; }
   #addBox .note { color:var(--muted); font-size:12px; margin-bottom:10px; }
+  #updateBar { position:fixed; top:0; left:0; right:0; z-index:35; background:#2a3a2a; border-bottom:1px solid var(--gold); color:var(--text); padding:8px 16px; display:none; align-items:center; gap:10px; font-size:13px; }
+  #updateBar .btn { padding:4px 12px; }
   .toast { position:fixed; top:20px; left:50%; transform:translateX(-50%); background:var(--panel2); border:1px solid var(--gold); color:var(--text); padding:10px 20px; border-radius:6px; z-index:30; display:none; }
   /* 窄屏：阅读窗覆盖 + 隐藏左栏 */
   @media (max-width: 980px) {
@@ -182,6 +184,7 @@
     <button class="btn primary" onclick="addAccount()">添加</button>
   </div>
 </div></div>
+<div id="updateBar"><span id="updateMsg"></span><span style="flex:1"></span><button class="btn primary" id="updateBtn" style="display:none" onclick="installUpdate()">立即重启安装</button><button class="btn" onclick="hideUpdateBar()">稍后</button></div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -568,6 +571,41 @@ async function addAccount() {
   } catch (e) { toast('添加失败：' + e.message); }
 }
 
+/* ---------- 自动更新 ---------- */
+var desktopApi = (typeof window !== 'undefined' && window.mailhubDesktop) ? window.mailhubDesktop : null;
+function hideUpdateBar() { $('updateBar').style.display = 'none'; }
+function showUpdateBar(msg, withInstall) {
+  $('updateMsg').textContent = msg;
+  $('updateBtn').style.display = withInstall ? '' : 'none';
+  $('updateBar').style.display = 'flex';
+}
+function installUpdate() { if (desktopApi) desktopApi.installUpdate(); }
+if (desktopApi) {
+  desktopApi.onUpdateStatus(function (st) {
+    if (st.type === 'available') showUpdateBar('🚀 发现新版本 v' + st.version + '，正在后台下载…', false);
+    else if (st.type === 'progress') showUpdateBar('⏬ 正在下载新版本… ' + st.percent + '%', false);
+    else if (st.type === 'downloaded') showUpdateBar('✅ 新版本 v' + st.version + ' 已就绪，重启后生效。', true);
+  });
+} else {
+  // 浏览器版：对比 GitHub 最新 Release 提示（静默失败不影响使用）
+  (async function checkWebUpdate() {
+    try {
+      var cur = (await api('/api/version')).version;
+      var r = await fetch('https://api.github.com/repos/charles0769/mailhub/releases/latest');
+      if (!r.ok) return;
+      var j = await r.json();
+      var latest = String(j.tag_name || '').replace(/^v/, '');
+      if (latest && latest !== cur && compareVersions(latest, cur) > 0) {
+        showUpdateBar('🚀 新版本 v' + latest + ' 已发布（当前 v' + cur + '），请到 GitHub Releases 下载更新。', false);
+      }
+    } catch (e) { /* 离线/网络受限则跳过 */ }
+  })();
+  function compareVersions(a, b) {
+    var pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+    for (var i = 0; i < 3; i++) { var d = (pa[i]||0) - (pb[i]||0); if (d) return d; }
+    return 0;
+  }
+}
 setFilter('all');
 loadAccounts().then(function() { if (curAcc) { loadMails(); } });
 </script>

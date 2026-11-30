@@ -37,6 +37,9 @@ var PROVIDERS = {
 };
 app.get('/api/providers', function(req, res) { res.json(PROVIDERS); });
 
+// 当前版本（浏览器版更新检查用）
+app.get('/api/version', function(req, res) { res.json({ version: require('./package.json').version }); });
+
 // 帐号
 app.get('/api/accounts', function(req, res) {
   res.json(db.accounts.all().map(function(a) { return { id: a.id, email: a.email, provider: a.provider, imap_host: a.imap_host, smtp_host: a.smtp_host, created_at: a.created_at }; }));

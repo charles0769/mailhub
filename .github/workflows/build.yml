@@ -44,7 +44,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p release-out
-          cp dist/*.exe dist/*.deb dist/*.rpm dist/*.AppImage dist/*.dmg release-out/ 2>/dev/null || true
+          cp dist/*.exe dist/*.deb dist/*.rpm dist/*.AppImage dist/*.dmg dist/*.zip dist/latest*.yml release-out/ 2>/dev/null || true
           ls -la release-out/
 
       - uses: actions/upload-artifact@v4

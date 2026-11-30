@@ -1,5 +1,6 @@
-// electron/main.js — MailHub 桌面壳：启动内置 Express 服务器 + 窗口加载页面
-const { app, BrowserWindow, shell, Menu } = require('electron');
+// electron/main.js — MailHub 桌面壳：启动内置 Express 服务器 + 窗口加载页面 + 自动更新
+const { app, BrowserWindow, shell, Menu, ipcMain } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
 const net = require('net');
@@ -8,11 +9,46 @@ const net = require('net');
 process.env.MAILHUB_DATA_DIR = path.join(app.getPath('userData'), 'data');
 fs.mkdirSync(process.env.MAILHUB_DATA_DIR, { recursive: true });
 
-// 在 server 启动前预解析环境（server.js 的 DNS monkey-patch 只影响其自身进程内——同进程内全局生效）
 const serverPath = path.join(__dirname, '..', 'server.js');
 
 let mainWindow = null;
 let actualPort = 0;
+
+// ---------- 自动更新 ----------
+// GitHub Releases 为更新源（package.json build.publish.provider=github）
+// autoInstallOnAppQuit: 下载后默认在退出时安装；用户也可在界面点「立即重启安装」
+autoUpdater.autoDownload = true;
+autoUpdater.autoInstallOnAppQuit = true;
+
+function sendUpdateStatus(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('update-status', payload);
+  }
+}
+function setupUpdater() {
+  autoUpdater.on('checking-for-update', function () { sendUpdateStatus({ type: 'checking' }); });
+  autoUpdater.on('update-available', function (info) {
+    sendUpdateStatus({ type: 'available', version: info.version });
+  });
+  autoUpdater.on('update-not-available', function () { sendUpdateStatus({ type: 'not-available' }); });
+  autoUpdater.on('download-progress', function (p) {
+    sendUpdateStatus({ type: 'progress', percent: Math.round(p.percent) });
+  });
+  autoUpdater.on('update-downloaded', function (info) {
+    sendUpdateStatus({ type: 'downloaded', version: info.version });
+  });
+  autoUpdater.on('error', function (e) {
+    // 静默失败（离线/网络受限），只在控制台留痕
+    console.log('[updater] ' + String(e && e.message || e).slice(0, 120));
+    sendUpdateStatus({ type: 'error', message: String(e && e.message || e).slice(0, 120) });
+  });
+  ipcMain.handle('install-update', function () {
+    autoUpdater.quitAndInstall(false, true);
+  });
+  // 启动 3 秒后检查（避免抢首屏），每 4 小时再查一次
+  setTimeout(function () { autoUpdater.checkForUpdates().catch(function () {}); }, 3000);
+  setInterval(function () { autoUpdater.checkForUpdates().catch(function () {}); }, 4 * 60 * 60 * 1000);
+}
 
 function findFreePort(start) {
   return new Promise(function (resolve) {
@@ -31,7 +67,6 @@ function findFreePort(start) {
 async function startServer() {
   actualPort = await findFreePort(18490);
   process.env.PORT = String(actualPort);
-  // 启动 Express（server.js 会监听 process.env.PORT）
   require(serverPath);
   // 等端口就绪
   await new Promise(function (resolve) {
@@ -54,6 +89,7 @@ function createWindow() {
     backgroundColor: '#1a1a2e',
     autoHideMenuBar: true,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
@@ -69,6 +105,7 @@ function createWindow() {
 
 app.whenReady().then(async function () {
   Menu.setApplicationMenu(null);
+  setupUpdater();
   await startServer();
   createWindow();
   app.on('activate', function () {
