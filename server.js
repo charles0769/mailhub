@@ -192,39 +192,58 @@ function friendlyImapError(e) {
   return msg.slice(0, 200);
 }
 
-// ---------- IDLE 长连接监听（服务器主动推送新邮件，替代高频轮询登录） ----------
-var idleStates = {}; // accId -> { running, failCount }
+// ---------- IDLE 长连接监听（imapflow 自动 IDLE + exists 推送事件） ----------
+// 说明: 不手动持锁（持锁会阻止 imapflow 的 autoidle 重挂），mailboxOpen 后由库自动维持 IDLE，
+// 新邮件到达时触发 'exists' 事件 → 防抖拉取最近 30 封入库
+var idleStates = {}; // accId -> { running, failCount, stopped }
 function startIdleWatcher(acc) {
-  var st = idleStates[acc.id] || (idleStates[acc.id] = { running: false, failCount: 0 });
+  var st = idleStates[acc.id] || (idleStates[acc.id] = { running: false, failCount: 0, stopped: false });
   if (st.running) return;
   st.running = true;
+  var ts = function() { return new Date().toLocaleTimeString('zh-CN', { hour12: false }); };
   (async function loop() {
     while (!st.stopped) {
       var client = null;
+      var connectedAt = 0;
       try {
         client = getClient(acc);
+        var fetchTimer = null;
+        client.on('exists', function() {
+          clearTimeout(fetchTimer);
+          fetchTimer = setTimeout(async function() {
+            try {
+              var ins = { added: 0, updated: 0 };
+              await fetchFolderMail(client, acc, 'inbox', 'INBOX', 30, ins);
+              if (ins.added) console.log('[' + acc.email + '] ' + ts() + ' 收到新邮件 ' + ins.added + ' 封');
+            } catch (eFetch) { console.log('[' + acc.email + '] 推送拉取失败: ' + String(eFetch.message || eFetch).slice(0, 60)); }
+          }, 2000);
+        });
         await client.connect();
+        connectedAt = Date.now();
         st.failCount = 0;
-        console.log('[' + acc.email + '] IDLE 监听已启动');
-        var lock = await client.getMailboxLock('INBOX');
-        try {
-          for (;;) {
-            await client.idle(); // 挂起等待服务器推送（新邮件 EXISTS / 超时）
-            var inserted = { added: 0, updated: 0 };
-            await fetchFolderMail(client, acc, 'inbox', 'INBOX', 30, inserted);
-            if (inserted.added) console.log('[' + acc.email + '] IDLE 收到新邮件 ' + inserted.added + ' 封');
-          }
-        } finally { lock.release(); }
+        console.log('[' + acc.email + '] ' + ts() + ' 长连接监听已启动');
+        var ins = { added: 0, updated: 0 };
+        await fetchFolderMail(client, acc, 'inbox', 'INBOX', 30, ins);
+        // 挂住直到连接关闭（期间 imapflow 自动 IDLE 维持推送）
+        await new Promise(function(resolve) { client.once('close', resolve); });
+        console.log('[' + acc.email + '] ' + ts() + ' 连接关闭');
       } catch (e) {
         var msg = String(e && e.message || e);
         var isAuth = /AUTHENTICATIONFAILED/i.test(msg) || (e && e.authenticationFailed);
         st.failCount++;
-        // 认证失败 30 分钟退避（避免加剧 QQ 频率限流）；其他错误指数退避 30s→10min
         var delay = isAuth ? 30 * 60 * 1000 : Math.min(30 * 1000 * Math.pow(2, Math.min(st.failCount, 6)), 10 * 60 * 1000);
-        console.log('[' + acc.email + '] IDLE 断开(' + msg.slice(0, 60) + '), ' + Math.round(delay / 1000) + ' 秒后重连');
+        console.log('[' + acc.email + '] ' + ts() + ' 监听断开(' + msg.slice(0, 60) + '), ' + Math.round(delay / 1000) + ' 秒后重连');
         await new Promise(function(r) { setTimeout(r, delay); });
       } finally {
         try { if (client) await client.logout(); } catch(_) {}
+        // 自适应重连节奏: 存活过短歇 60s；服务器定期踢连接（如 163 每 ~3.5 分钟）则等价间隔重连，
+        // 避免高频登录再次触发限流（QQ 教训）
+        var lived = connectedAt ? Date.now() - connectedAt : 0;
+        if (lived && lived < 30 * 1000) {
+          await new Promise(function(r) { setTimeout(r, 60 * 1000); });
+        } else if (lived && lived < 5 * 60 * 1000) {
+          await new Promise(function(r) { setTimeout(r, Math.min(lived, 5 * 60 * 1000)); });
+        }
       }
     }
   })();
