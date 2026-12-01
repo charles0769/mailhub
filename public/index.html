@@ -757,7 +757,7 @@ async function checkNewMail(manual) {
   localStorage.setItem('mailhub_unseen_counts', JSON.stringify(knownCounts));
   if (curAcc) loadFolders(curAcc);
 }
-setInterval(function() { checkNewMail(false); }, 180000);
+setInterval(function() { checkNewMail(false); }, 60000);
 checkNewMail(true); // 首次运行建立基线，不弹通知
 applyNotifyBtn();
 

@@ -183,6 +183,53 @@ async function fetchFolderMail(client, acc, folderKey, imapPath, limit, inserted
   }
 }
 
+function friendlyImapError(e) {
+  var msg = String(e && e.message || e);
+  if (/AUTHENTICATIONFAILED/i.test(msg) || (e && e.authenticationFailed)) {
+    return '登录失败：授权码错误，或触发了服务器登录频率限制（QQ 高频登录会被临时封禁）。请稍后再试，必要时到官方邮箱重新生成授权码';
+  }
+  if (/timeout|ETIMEDOUT|ECONNREFUSED/i.test(msg)) return '连接超时/失败，请检查网络与 IMAP 服务器配置';
+  return msg.slice(0, 200);
+}
+
+// ---------- IDLE 长连接监听（服务器主动推送新邮件，替代高频轮询登录） ----------
+var idleStates = {}; // accId -> { running, failCount }
+function startIdleWatcher(acc) {
+  var st = idleStates[acc.id] || (idleStates[acc.id] = { running: false, failCount: 0 });
+  if (st.running) return;
+  st.running = true;
+  (async function loop() {
+    while (!st.stopped) {
+      var client = null;
+      try {
+        client = getClient(acc);
+        await client.connect();
+        st.failCount = 0;
+        console.log('[' + acc.email + '] IDLE 监听已启动');
+        var lock = await client.getMailboxLock('INBOX');
+        try {
+          for (;;) {
+            await client.idle(); // 挂起等待服务器推送（新邮件 EXISTS / 超时）
+            var inserted = { added: 0, updated: 0 };
+            await fetchFolderMail(client, acc, 'inbox', 'INBOX', 30, inserted);
+            if (inserted.added) console.log('[' + acc.email + '] IDLE 收到新邮件 ' + inserted.added + ' 封');
+          }
+        } finally { lock.release(); }
+      } catch (e) {
+        var msg = String(e && e.message || e);
+        var isAuth = /AUTHENTICATIONFAILED/i.test(msg) || (e && e.authenticationFailed);
+        st.failCount++;
+        // 认证失败 30 分钟退避（避免加剧 QQ 频率限流）；其他错误指数退避 30s→10min
+        var delay = isAuth ? 30 * 60 * 1000 : Math.min(30 * 1000 * Math.pow(2, Math.min(st.failCount, 6)), 10 * 60 * 1000);
+        console.log('[' + acc.email + '] IDLE 断开(' + msg.slice(0, 60) + '), ' + Math.round(delay / 1000) + ' 秒后重连');
+        await new Promise(function(r) { setTimeout(r, delay); });
+      } finally {
+        try { if (client) await client.logout(); } catch(_) {}
+      }
+    }
+  })();
+}
+
 // 连接测试
 app.post('/api/accounts/:id/test', async function(req, res) {
   var acc = db.accounts.get(req.params.id);
@@ -226,7 +273,7 @@ app.post('/api/accounts/:id/fetch', async function(req, res) {
     res.json({ ok: true, added: inserted.added, updated: inserted.updated, folders: folders });
   } catch (e) {
     try { await client.logout(); } catch(_) {}
-    res.status(500).json({ error: String(e.message || e) });
+    res.status(500).json({ error: friendlyImapError(e) });
   }
 });
 
@@ -466,23 +513,10 @@ app.post('/api/accounts/:id/drafts', function(req, res) {
   res.json({ id: id });
 });
 
-// 定时自动拉取（3 分钟，仅收件箱最近 30 封）
-setInterval(async function() {
-  for (var acc of db.accounts.all()) {
-    var client = null;
-    try {
-      client = getClient(acc);
-      await client.connect();
-      if (!acc.folders) await discoverFolders(client, acc);
-      var inserted = { added: 0, updated: 0 };
-      await fetchFolderMail(client, acc, 'inbox', 'INBOX', 30, inserted);
-      await client.logout();
-    } catch (e) {
-      try { if (client) await client.logout(); } catch(_) {}
-      console.log('[' + acc.email + '] 自动拉取: ' + String(e.message || e).slice(0, 80));
-    }
-  }
-}, 180000);
+// 启动 2 秒后为所有帐号开启 IDLE 监听（新邮件秒级入库，单连接不触发频率限制）
+setTimeout(function() {
+  db.accounts.all().forEach(function(acc) { startIdleWatcher(acc); });
+}, 2000);
 
 var PORT = process.env.PORT || 18090;
 app.listen(PORT, function() { console.log('MailHub :' + PORT); });
