@@ -120,6 +120,24 @@ function buildBody(bodyHtml, bodyText) {
   return '<div style="font:15px/1.7 sans-serif;white-space:pre-wrap;max-width:720px;margin:0 auto;padding:20px;color:#222">' + bodyText + '</div>';
 }
 
+// ---------- 联系人 ----------
+function parseAddr(text) {
+  if (!text) return { name: '', email: '' };
+  var s = String(text).trim();
+  var m = s.match(/^"?([^"<]*?)"?\s*<([^>]+)>$/);
+  if (m) return { name: m[1].trim(), email: m[2].trim() };
+  return { name: '', email: s };
+}
+function recordContact(acc, addrText) {
+  if (!addrText) return;
+  String(addrText).split(/[,;，；]/).forEach(function(part) {
+    var p = parseAddr(part);
+    if (!p.email || !/.+@.+\..+/.test(p.email)) return;
+    if (p.email.toLowerCase() === String(acc.email).toLowerCase()) return;
+    db.contacts.touch(acc.id, p.email, p.name);
+  });
+}
+
 // ---------- 单文件夹拉取 ----------
 async function fetchFolderMail(client, acc, folderKey, imapPath, limit, inserted) {
   var lock = await client.getMailboxLock(imapPath);
@@ -151,6 +169,8 @@ async function fetchFolderMail(client, acc, folderKey, imapPath, limit, inserted
         db.mails.insert({ account_id: acc.id, uid: String(msg.uid), folder: folderKey, subject: subject, from_addr: fromAddr, to_addr: toAddr, date: date, body: body, snippet: snippet, seen: serverSeen ? 1 : 0 });
         inserted.added++;
         addedHere++;
+        if (folderKey === 'inbox') recordContact(acc, fromAddr);
+        if (folderKey === 'sent') recordContact(acc, toAddr);
         if (folderKey === 'inbox' && addedHere <= 5) console.log('[' + acc.email + '] 新邮件: ' + subject.slice(0, 40));
       }
     }
@@ -366,6 +386,7 @@ app.post('/api/accounts/:id/send', async function(req, res) {
   try {
     var info = await transporter.sendMail({ from: acc.email, to: to, subject: subject, html: body });
     db.outbox.insert({ account_id: acc.id, to_addr: to, subject: subject, body: body });
+    recordContact(acc, to);
     // 异步归档到 IMAP 已发送（不阻塞响应）
     var folders = acc.folders;
     if (folders && folders.sent) {
@@ -390,6 +411,37 @@ app.post('/api/accounts/:id/send', async function(req, res) {
 // 已发送（本地记录）
 app.get('/api/accounts/:id/outbox', function(req, res) {
   res.json(db.outbox.list(req.params.id));
+});
+
+// 联系人列表（q 过滤；recent = 最近发送过的地址，自动补全用）
+app.get('/api/accounts/:id/contacts', function(req, res) {
+  var accId = req.params.id;
+  var q = (req.query.q || '').toLowerCase();
+  var list = db.contacts.all(accId);
+  if (q) list = list.filter(function(c) { return c.email.toLowerCase().indexOf(q) >= 0 || (c.name || '').toLowerCase().indexOf(q) >= 0; });
+  res.json({ list: list.slice(0, 200), recent: db.contacts.recentRecipients(accId) });
+});
+app.post('/api/accounts/:id/contacts', function(req, res) {
+  var acc = db.accounts.get(req.params.id);
+  if (!acc) return res.status(404).json({ error: '帐号不存在' });
+  var b = req.body || {};
+  if (!b.email || !/.+@.+\..+/.test(b.email)) return res.status(400).json({ error: '邮箱格式不正确' });
+  if (db.contacts.exist(acc.id, b.email)) return res.status(400).json({ error: '联系人已存在' });
+  var id = db.contacts.touch(acc.id, b.email, b.name || '');
+  res.json({ id: id });
+});
+app.post('/api/contacts/:id/star', function(req, res) {
+  db.contacts.toggleStar(req.params.id);
+  res.json({ ok: true });
+});
+app.delete('/api/contacts/:id', function(req, res) {
+  db.contacts.del(req.params.id);
+  res.json({ ok: true });
+});
+
+// 新邮件通知轮询: 未读计数 + 最新一封
+app.get('/api/accounts/:id/unseen-latest', function(req, res) {
+  res.json(db.mails.unseenLatest(req.params.id, 'inbox'));
 });
 
 // 草稿更新

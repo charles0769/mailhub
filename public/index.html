@@ -42,6 +42,24 @@
   .folder-row .fname { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .folder-row .fbadge { background:var(--red); color:#fff; border-radius:8px; padding:0 6px; font-size:11px; min-width:18px; text-align:center; }
   .folder-row .fcount { color:var(--muted); font-size:11px; }
+  .contact-rows { display:none; padding-bottom:4px; }
+  .contact-rows.show { display:block; }
+  .contact-row { padding:5px 10px; border-radius:5px; cursor:pointer; display:flex; align-items:center; gap:8px; font-size:12.5px; }
+  .contact-row:hover { background:var(--panel2); }
+  .contact-row .cavatar { width:18px; height:18px; border-radius:50%; background:var(--gold); color:#000; font-size:10px; display:flex; align-items:center; justify-content:center; flex-shrink:0; font-weight:600; }
+  .contact-row .cemail { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text); }
+  .contact-row .cdel { color:var(--muted); font-size:11px; opacity:0; }
+  .contact-row:hover .cdel { opacity:1; }
+  .cheader .addbtn { margin-left:auto; color:var(--muted); cursor:pointer; padding:0 4px; }
+  .cheader .addbtn:hover { color:var(--gold); }
+  .cheader .star { color:var(--gold); font-size:10px; }
+  #toSuggest { position:absolute; left:0; right:0; top:100%; background:var(--panel); border:1px solid var(--border); border-radius:6px; z-index:40; max-height:220px; overflow-y:auto; display:none; box-shadow:0 6px 18px rgba(0,0,0,.5); }
+  .sug-item { padding:8px 12px; cursor:pointer; font-size:13px; display:flex; align-items:center; gap:8px; }
+  .sug-item:hover, .sug-item.hl { background:var(--panel2); }
+  .sug-item .sug-name { color:var(--text); }
+  .sug-item .sug-mail { color:var(--muted); font-size:12px; }
+  .sug-item .sug-star { color:var(--gold); font-size:11px; }
+  #btnNotify.off { opacity:.45; }
   .btn-add { margin:8px; padding:9px; text-align:center; border:1px dashed var(--border); border-radius:6px; color:var(--muted); cursor:pointer; }
   .btn-add:hover { border-color:var(--gold); color:var(--gold); }
   /* 中栏：邮件列表 */
@@ -116,6 +134,7 @@
       <button class="btn" id="fAll" onclick="setFilter('all')">全部</button>
       <button class="btn" id="fUnread" onclick="setFilter('unread')">未读</button>
       <button class="btn" id="fStar" onclick="setFilter('star')">星标</button>
+      <button class="btn off" id="btnNotify" onclick="toggleNotify()" title="新邮件桌面通知开关">🔔</button>
     </span>
   </div>
   <div id="sidebar">
@@ -150,7 +169,10 @@
 
 <div id="composeMask"><div id="compose">
   <h3 id="cTitle">写信</h3>
-  <input type="text" id="cTo" placeholder="收件人（多个用逗号分隔）">
+  <div style="position:relative;">
+    <input type="text" id="cTo" placeholder="收件人（多个用逗号分隔）" autocomplete="off">
+    <div id="toSuggest"></div>
+  </div>
   <input type="text" id="cSubject" placeholder="主题">
   <div id="cToolbar">
     <button type="button" class="btn" onclick="fmt('bold')" title="加粗" style="padding:5px 9px; font-weight:700;">B</button>
@@ -251,6 +273,8 @@ async function loadFolders(accId) {
     });
     // 无映射的 IMAP 文件夹置灰提示
     defs.forEach(f => { if (f.key !== 'outbox' && f.key !== 'inbox' && !f.imap) { const r = el.children[defs.indexOf(f)]; if (r) { r.style.opacity = 0.45; r.title = '服务器上未找到对应文件夹'; } } });
+    // 联系人子区块
+    await renderContacts(accId, el);
   } catch (e) {
     el.innerHTML = '<div class="folder-row"><span class="fname" style="color:var(--muted)">加载失败</span></div>';
   }
@@ -570,6 +594,172 @@ async function addAccount() {
     $('aEmail').value = ''; $('aPass').value = '';
   } catch (e) { toast('添加失败：' + e.message); }
 }
+
+/* ---------- 联系人 ---------- */
+var contactOpen = {}; // accId -> 展开/收起
+async function renderContacts(accId, el) {
+  try {
+    var r = await api('/api/accounts/' + accId + '/contacts');
+    var wrap = document.createElement('div');
+    var open = !!contactOpen[accId];
+    var starred = r.list.filter(function(c) { return c.starred; });
+    var others = r.list.filter(function(c) { return !c.starred; });
+    var show = starred.concat(others).slice(0, open ? 8 : 5);
+    var head = document.createElement('div');
+    head.className = 'folder-row cheader';
+    head.innerHTML = '<span>👥 联系人</span><span class="fcount">' + r.list.length + '</span><span class="addbtn" title="添加联系人">＋</span>';
+    head.onclick = function(e) {
+      if (e.target.classList.contains('addbtn')) { addContact(accId); return; }
+      contactOpen[accId] = !open; loadFolders(accId);
+    };
+    wrap.appendChild(head);
+    var rows = document.createElement('div');
+    rows.className = 'contact-rows' + (open ? ' show' : '');
+    show.forEach(function(c) {
+      var row = document.createElement('div');
+      row.className = 'contact-row';
+      var initial = (c.name || c.email || '?').charAt(0).toUpperCase();
+      row.innerHTML = '<span class="cavatar">' + initial + '</span><span class="cemail" title="' + c.email + '">' + (c.name ? c.name + ' · ' + c.email : c.email) + '</span>' + (c.starred ? '<span class="star">★</span>' : '') + '<span class="cdel" title="删除">✕</span>';
+      row.querySelector('.cemail').onclick = function() { composeTo(c.email, c.name); };
+      row.querySelector('.cdel').onclick = function(e) { e.stopPropagation(); delContact(c.id, accId); };
+      row.ondblclick = function() { api('/api/contacts/' + c.id + '/star', {}).then(function() { loadFolders(accId); }); };
+      rows.appendChild(row);
+    });
+    if (open && starred.length) {
+      var tip = document.createElement('div');
+      tip.style.cssText = 'padding:2px 10px;color:var(--muted);font-size:11px';
+      tip.textContent = '双击联系人 = 常用★';
+      rows.appendChild(tip);
+    }
+    wrap.appendChild(rows);
+    el.appendChild(wrap);
+  } catch (e) { /* 联系人加载失败不影响主流程 */ }
+}
+function addContact(accId) {
+  var email = prompt('联系人邮箱：');
+  if (!email) return;
+  email = email.trim();
+  if (!/.+@.+\..+/.test(email)) return toast('邮箱格式不正确');
+  var name = prompt('备注名（可留空）：') || '';
+  api('/api/accounts/' + accId + '/contacts', { email: email, name: name.trim() })
+    .then(function() { toast('联系人已添加'); contactOpen[accId] = true; loadFolders(accId); })
+    .catch(function(e) { toast('添加失败：' + e.message); });
+}
+function delContact(id, accId) {
+  if (!confirm('删除该联系人？')) return;
+  api('/api/contacts/' + id, { method: 'DELETE' }).then(function() { loadFolders(accId); });
+}
+function composeTo(email, name) {
+  if (!curAcc) return toast('先选择帐号');
+  showCompose();
+  $('cTo').value = name ? (name + ' <' + email + '>') : email;
+  $('cSubject').focus();
+}
+
+/* ---------- 收件人自动补全 ---------- */
+var sugData = { list: [], recent: [] };
+var sugTimer = null;
+function suggestInit() {
+  var input = $('cTo'), box = $('toSuggest');
+  input.addEventListener('input', function() {
+    clearTimeout(sugTimer);
+    sugTimer = setTimeout(function() { showSuggest(); }, 180);
+  });
+  input.addEventListener('blur', function() { setTimeout(function() { box.style.display = 'none'; }, 200); });
+  input.addEventListener('keydown', function(e) {
+    if (e.key === 'Escape') box.style.display = 'none';
+    if (e.key === 'Enter' && box.style.display === 'block') {
+      var first = box.querySelector('.sug-item');
+      if (first) { e.preventDefault(); first.dispatchEvent(new MouseEvent('mousedown')); }
+    }
+  });
+}
+function lastSegment(v) { var parts = String(v).split(','); return (parts[parts.length - 1] || '').trim(); }
+async function showSuggest() {
+  if (!curAcc) return;
+  var frag = lastSegment($('cTo').value);
+  if (!frag) { $('toSuggest').style.display = 'none'; return; }
+  try {
+    var r = await api('/api/accounts/' + curAcc + '/contacts?q=' + encodeURIComponent(frag));
+    var q = frag.toLowerCase();
+    var items = [];
+    r.list.forEach(function(c) { items.push({ email: c.email, name: c.name || '', star: !!c.starred, src: '联系人' }); });
+    // 最近发送过、且不在联系人里的
+    r.recent.forEach(function(e) {
+      var hit = r.list.some(function(c) { return c.email.toLowerCase() === e.toLowerCase(); });
+      if (!hit && e.toLowerCase().indexOf(q) >= 0) items.push({ email: e, name: '', star: false, src: '最近发送' });
+    });
+    items = items.slice(0, 6);
+    var box = $('toSuggest');
+    if (!items.length) { box.style.display = 'none'; return; }
+    var prefix = $('cTo').value.split(',');
+    prefix.pop();
+    var head = prefix.length ? prefix.join(',').trim() + ', ' : '';
+    box.innerHTML = '';
+    items.forEach(function(it) {
+      var d = document.createElement('div');
+      d.className = 'sug-item';
+      d.innerHTML = '<span class="sug-name">' + (it.name || it.email) + '</span><span class="sug-mail">' + it.email + '</span>' + (it.star ? '<span class="sug-star">★常用</span>' : '') + '<span style="margin-left:auto;color:var(--muted);font-size:10px">' + it.src + '</span>';
+      d.addEventListener('mousedown', function(e) {
+        e.preventDefault();
+        var full = it.name ? (it.name + ' <' + it.email + '>') : it.email;
+        $('cTo').value = head ? head + full : full;
+        box.style.display = 'none';
+        $('cTo').focus();
+      });
+      box.appendChild(d);
+    });
+    box.style.display = 'block';
+  } catch (e) { $('toSuggest').style.display = 'none'; }
+}
+suggestInit();
+
+/* ---------- 新邮件桌面通知 ---------- */
+var notifyOn = localStorage.getItem('mailhub_notify') === '1';
+function applyNotifyBtn() { $('btnNotify').classList.toggle('off', !notifyOn); }
+function toggleNotify() {
+  if (!('Notification' in window)) return toast('当前环境不支持桌面通知');
+  if (notifyOn) {
+    notifyOn = false;
+    localStorage.setItem('mailhub_notify', '0');
+    applyNotifyBtn();
+    toast('已关闭新邮件通知');
+    return;
+  }
+  Notification.requestPermission().then(function(p) {
+    if (p === 'granted') {
+      notifyOn = true;
+      localStorage.setItem('mailhub_notify', '1');
+      applyNotifyBtn();
+      toast('已开启新邮件桌面通知');
+      try { new Notification('📬 MailHub', { body: '通知已开启，有新邮件会提醒你' }); } catch (e) {}
+    } else toast('通知权限被拒绝，请在系统设置中允许');
+  });
+}
+var knownCounts = JSON.parse(localStorage.getItem('mailhub_unseen_counts') || '{}');
+function notifyNewMail(accEmail, m) {
+  if (!notifyOn || !('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    var n = new Notification('📬 新邮件 · ' + accEmail, { body: (m.from_addr || '') + '\n' + (m.subject || ''), tag: 'mailhub-' + m.date });
+    n.onclick = function() { window.focus(); n.close(); };
+  } catch (e) {}
+}
+async function checkNewMail(manual) {
+  if (!accs.length) return;
+  for (var a of accs) {
+    try {
+      var r = await api('/api/accounts/' + a.id + '/unseen-latest');
+      var prev = knownCounts[a.id];
+      if (!manual && prev !== undefined && r.count > prev && r.latest) notifyNewMail(a.email, r.latest);
+      knownCounts[a.id] = r.count;
+    } catch (e) {}
+  }
+  localStorage.setItem('mailhub_unseen_counts', JSON.stringify(knownCounts));
+  if (curAcc) loadFolders(curAcc);
+}
+setInterval(function() { checkNewMail(false); }, 180000);
+checkNewMail(true); // 首次运行建立基线，不弹通知
+applyNotifyBtn();
 
 /* ---------- 自动更新 ---------- */
 var desktopApi = (typeof window !== 'undefined' && window.mailhubDesktop) ? window.mailhubDesktop : null;

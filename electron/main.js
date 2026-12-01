@@ -104,6 +104,8 @@ function createWindow() {
 }
 
 app.whenReady().then(async function () {
+  // Windows 系统通知（右下角 toast）需要 AppUserModelID
+  if (process.platform === 'win32') app.setAppUserModelId('com.charles0769.mailhub');
   Menu.setApplicationMenu(null);
   setupUpdater();
   await startServer();
