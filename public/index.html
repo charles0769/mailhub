@@ -780,6 +780,10 @@ if (desktopApi) {
   // 浏览器版：对比 GitHub 最新 Release 提示（静默失败不影响使用）
   (async function checkWebUpdate() {
     try {
+      // GitHub API 匿名请求有 60 次/小时限流，1 小时内不重复检查
+      var lastCheck = Number(localStorage.getItem('mailhub_update_check') || 0);
+      if (Date.now() - lastCheck < 3600 * 1000) return;
+      localStorage.setItem('mailhub_update_check', String(Date.now()));
       var cur = (await api('/api/version')).version;
       var r = await fetch('https://api.github.com/repos/charles0769/mailhub/releases/latest');
       if (!r.ok) return;
