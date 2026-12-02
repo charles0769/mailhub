@@ -64,7 +64,7 @@ app.delete('/api/accounts/:id', function(req, res) {
 
 // IMAP 客户端（强制 IPv4）
 function getClient(acc) {
-  return new ImapFlow({
+  var client = new ImapFlow({
     host: acc.imap_host, port: acc.imap_port,
     secure: !!acc.imap_tls,
     auth: { user: acc.user, pass: acc.pass },
@@ -77,6 +77,12 @@ function getClient(acc) {
     // 靠每轮重挂时的服务器状态同步兜底，单连接内最多 60 秒延迟，不增加登录次数
     maxIdleTime: 60000,
   });
+  // 关键: imapflow 会在部分路径异步 emit('error')（如 socket timeout），
+  // Node 的 EventEmitter 无监听器时会让整个进程崩溃——必须吞掉，交给 watcher 重连
+  client.on('error', function(e) {
+    console.log('[' + acc.email + '] IMAP 连接错误(已忽略,自动重连): ' + String(e && e.message || e).slice(0, 80));
+  });
+  return client;
 }
 
 // ---------- 文件夹发现与映射 ----------
