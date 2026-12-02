@@ -440,6 +440,7 @@ async function openMail(id) {
   $('rFrame').srcdoc = m.body || m.snippet || '';
   mobileShowReader();
   loadMails();
+  if (!m.seen) loadFolders(curAcc); // 未读邮件打开后刷新侧栏徽标
 }
 function closeReader() {
   $('readerPane').classList.remove('rp-show');
