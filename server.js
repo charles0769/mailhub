@@ -73,6 +73,9 @@ function getClient(acc) {
     socketTimeout: 120000,
     greetingTimeout: 30000,
     family: 4,
+    // IDLE 每 60 秒 DONE/重挂一轮: 腾讯等服务器 IDLE 推送不可靠（新邮件不触发 EXISTS），
+    // 靠每轮重挂时的服务器状态同步兜底，单连接内最多 60 秒延迟，不增加登录次数
+    maxIdleTime: 60000,
   });
 }
 
