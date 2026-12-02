@@ -240,7 +240,7 @@ async function loadAccounts() {
     const row = document.createElement('div');
     row.className = 'acc-row' + (curAcc === a.id ? ' sel' : '') + (expandedAccs[a.id] ? ' expanded' : '');
     const initial = (a.email || '?').charAt(0).toUpperCase();
-    row.innerHTML = `<span class="caret">▶</span><span class="avatar">${initial}</span><span class="email">${a.email}</span><span class="del" title="删除帐号">✕</span>`;
+    row.innerHTML = `<span class="caret">▶</span><span class="avatar">${initial}</span><span class="email">${a.email}${a.auth_error ? ' <span title="登录失败：授权码错误或被服务器限流，请重新生成授权码" style="color:var(--red)">⚠</span>' : ''}</span><span class="del" title="删除帐号">✕</span>`;
     row.querySelector('.del').onclick = (e) => { e.stopPropagation(); delAcc(a.id); };
     row.onclick = () => selectAcc(a.id);
     node.appendChild(row);

@@ -42,7 +42,10 @@ app.get('/api/version', function(req, res) { res.json({ version: require('./pack
 
 // 帐号
 app.get('/api/accounts', function(req, res) {
-  res.json(db.accounts.all().map(function(a) { return { id: a.id, email: a.email, provider: a.provider, imap_host: a.imap_host, smtp_host: a.smtp_host, created_at: a.created_at }; }));
+  res.json(db.accounts.all().map(function(a) {
+    var st = idleStates[a.id] || {};
+    return { id: a.id, email: a.email, provider: a.provider, imap_host: a.imap_host, smtp_host: a.smtp_host, created_at: a.created_at, auth_error: !!st.authError };
+  }));
 });
 app.post('/api/accounts', function(req, res) {
   var b = req.body;
@@ -221,6 +224,7 @@ function startIdleWatcher(acc) {
         await client.connect();
         connectedAt = Date.now();
         st.failCount = 0;
+        st.authError = false;
         console.log('[' + acc.email + '] ' + ts() + ' 长连接监听已启动');
         var ins = { added: 0, updated: 0 };
         await fetchFolderMail(client, acc, 'inbox', 'INBOX', 30, ins);
@@ -230,6 +234,7 @@ function startIdleWatcher(acc) {
       } catch (e) {
         var msg = String(e && e.message || e);
         var isAuth = /AUTHENTICATIONFAILED/i.test(msg) || (e && e.authenticationFailed);
+        if (isAuth) st.authError = true;
         st.failCount++;
         var delay = isAuth ? 30 * 60 * 1000 : Math.min(30 * 1000 * Math.pow(2, Math.min(st.failCount, 6)), 10 * 60 * 1000);
         console.log('[' + acc.email + '] ' + ts() + ' 监听断开(' + msg.slice(0, 60) + '), ' + Math.round(delay / 1000) + ' 秒后重连');
